@@ -6,8 +6,12 @@ import logging
 import re
 import statistics as _stats
 
+from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.models import StatisticData, StatisticMetaData
-from homeassistant.components.recorder.statistics import async_add_external_statistics
+from homeassistant.components.recorder.statistics import (
+    async_add_external_statistics,
+    get_last_statistics,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
@@ -155,35 +159,57 @@ class CHLastgangCoordinator(DataUpdateCoordinator[CHLastgangData]):
             parse_series(raw, DIRECTION_IMPORT),
             parse_series(raw, DIRECTION_EXPORT),
         )
-        self._import_statistics(data)
+        await self._import_statistics(data)
         return data
 
-    def _import_statistics(self, data: CHLastgangData) -> None:
+    # -- statistics ----------------------------------------------------------
+    async def _import_statistics(self, data: CHLastgangData) -> None:
         """Feed hourly cumulative kWh into HA long-term statistics so the value
         can be used as a grid source in the Energy Dashboard.
 
-        VERIFY: on first install, confirm the statistic appears under
-        Developer Tools -> Statistics and that the Energy Dashboard accepts it.
-
-        NOTE: the running sum restarts at 0 per fetched window; HA's recorder
-        treats a sum decrease as a meter reset, so the per-hour deltas stay
-        correct. A globally-monotonic cumulative sum is only required for the
-        one-time historical *archive* backfill (planned separately).
+        The running sum is GLOBALLY MONOTONIC: each import continues from the
+        last stored sum and only appends hours newer than what is already
+        stored. This keeps per-period deltas correct across polls AND lets the
+        one-time archive backfill share the same code path.
         """
-        self._import_one(data.points, "import", "eSolva — Netzbezug")
+        await self._import_range(data.points, "import", "eSolva — Netzbezug")
         if data.export_points:
-            self._import_one(data.export_points, "export", "eSolva — Einspeisung")
+            await self._import_range(data.export_points, "export", "eSolva — Einspeisung")
 
-    def _import_one(self, points: list[Point], suffix: str, name: str) -> None:
+    async def _last_sum_and_start(self, stat_id: str) -> tuple[float, dt.datetime | None]:
+        """Return (last cumulative sum, last stored hour) for a statistic, or
+        (0.0, None) if it has no history yet."""
+        last = await get_instance(self.hass).async_add_executor_job(
+            get_last_statistics, self.hass, 1, stat_id, True, {"sum"}
+        )
+        rows = last.get(stat_id) if last else None
+        if not rows:
+            return 0.0, None
+        row = rows[0]
+        running = float(row.get("sum") or 0.0)
+        start = row.get("start")
+        if isinstance(start, (int, float)):
+            start = dt_util.utc_from_timestamp(start)
+        return running, start
+
+    async def _import_range(self, points: list[Point], suffix: str, name: str) -> int:
+        """Aggregate 15-min kWh to hourly buckets and append to the statistic,
+        continuing the cumulative sum and skipping already-stored hours.
+        Returns the number of hourly rows written."""
         if not points:
-            return
-        # aggregate 15-min kWh to hourly buckets
+            return 0
+        stat_id = _statistic_id(DOMAIN, self.entry.entry_id, suffix)
+        running, last_start = await self._last_sum_and_start(stat_id)
+
         hourly: dict[dt.datetime, float] = {}
         for p in points:
-            bucket = p.ts.replace(minute=0, second=0, microsecond=0)
+            bucket = dt_util.as_utc(p.ts.replace(minute=0, second=0, microsecond=0))
+            if last_start is not None and bucket <= last_start:
+                continue  # already stored — never rewrite history
             hourly[bucket] = round(hourly.get(bucket, 0.0) + p.kwh, 4)
 
-        running = 0.0
+        if not hourly:
+            return 0
         stats: list[StatisticData] = []
         for start in sorted(hourly):
             running = round(running + hourly[start], 4)
@@ -194,7 +220,53 @@ class CHLastgangCoordinator(DataUpdateCoordinator[CHLastgangData]):
             has_sum=True,
             name=name,
             source=DOMAIN,
-            statistic_id=_statistic_id(DOMAIN, self.entry.entry_id, suffix),
+            statistic_id=stat_id,
             unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         )
         async_add_external_statistics(self.hass, metadata, stats)
+        return len(stats)
+
+    async def async_import_history(self, days_back: int = 730) -> dict:
+        """One-time backfill: pull the archive in chunks and (re)build the
+        statistic as a clean, monotonic series. Clears the existing statistic
+        first so the cumulative sum starts fresh from the oldest point."""
+        now = dt_util.now()
+        oldest = (now - dt.timedelta(days=days_back)).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        # wipe both statistics for a clean rebuild
+        stat_ids = [
+            _statistic_id(DOMAIN, self.entry.entry_id, "import"),
+            _statistic_id(DOMAIN, self.entry.entry_id, "export"),
+        ]
+        get_instance(self.hass).async_clear_statistics(stat_ids)
+
+        chunk = dt.timedelta(days=60)
+        cursor = oldest
+        written_import = 0
+        written_export = 0
+        while cursor < now:
+            chunk_to = min(cursor + chunk, now)
+            try:
+                raw = await self.api.async_get_meterdata(cursor, chunk_to)
+            except (ApiError, AuthError) as err:
+                _LOGGER.warning("import_history: chunk %s..%s failed: %s", cursor, chunk_to, err)
+                cursor = chunk_to
+                continue
+            written_import += await self._import_range(
+                parse_series(raw, DIRECTION_IMPORT), "import", "eSolva — Netzbezug"
+            )
+            export = parse_series(raw, DIRECTION_EXPORT)
+            if export:
+                written_export += await self._import_range(export, "export", "eSolva — Einspeisung")
+            cursor = chunk_to
+
+        _LOGGER.info(
+            "import_history: wrote %s import + %s export hours back to %s",
+            written_import, written_export, oldest.date(),
+        )
+        return {
+            "import_hours": written_import,
+            "export_hours": written_export,
+            "from": oldest.date().isoformat(),
+        }
