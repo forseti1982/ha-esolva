@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bolt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff6f5e"/>
+      <stop offset="1" stop-color="#f44336"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Ruhiger Grund: abgerundete Kachel, aussen transparent -->
+  <rect x="10" y="10" width="236" height="236" rx="54"
+        fill="#16191d" stroke="#2a2f36" stroke-width="1"/>
+
+  <!-- 15-Minuten-Lastgang: gedaempfte Intervall-Balken -->
+  <g fill="#f44336" fill-opacity="0.50">
+    <rect x="43.5"  y="172" width="18" height="24" rx="3"/>
+    <rect x="68.5"  y="156" width="18" height="40" rx="3"/>
+    <rect x="93.5"  y="134" width="18" height="62" rx="3"/>
+    <rect x="143.5" y="144" width="18" height="52" rx="3"/>
+    <rect x="168.5" y="164" width="18" height="32" rx="3"/>
+    <rect x="193.5" y="176" width="18" height="20" rx="3"/>
+  </g>
+
+  <!-- Grundlinie / Nullachse -->
+  <line x1="40" y1="196" x2="216" y2="196"
+        stroke="#ffffff" stroke-opacity="0.16" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- Lastspitze wird zum Blitz: der Held des Zeichens -->
+  <path d="M 138 52 L 110 124 L 126 124 L 114 194 L 146 108 L 130 108 Z"
+        fill="url(#bolt)"
+        stroke="#16191d" stroke-width="3" stroke-linejoin="round"/>
+</svg>
