@@ -1,0 +1,35 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "eSolva — your portal login",
+        "description": "Enter YOUR own household's portal details. Provide either username + password, or a one-time refresh token (see the README for where to find each value). Nothing leaves your Home Assistant.",
+        "data": {
+          "host": "Portal host (e.g. kundenportal.ewlindau.ch)",
+          "issuer": "Keycloak issuer (e.g. https://portalauth.esolva.ch/auth/realms/EWLPortal)",
+          "client_id": "Client ID",
+          "metering_point": "Metering point (CH…)",
+          "subject_id": "Subject ID",
+          "username": "Username (if local password)",
+          "password": "Password (if local password)",
+          "refresh_token": "Refresh token (if Google/2FA login)"
+        }
+      }
+    },
+    "error": {
+      "need_credentials": "Provide username + password, or a refresh token.",
+      "auth": "Login failed — check credentials, issuer and client ID.",
+      "cannot_connect": "Could not fetch meter data — check host, metering point and subject ID."
+    },
+    "abort": {
+      "already_configured": "This metering point is already configured."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "latest_power": { "name": "Latest power" },
+      "last_day_energy": { "name": "Last day energy" },
+      "window_energy": { "name": "Fetched window energy" }
+    }
+  }
+}

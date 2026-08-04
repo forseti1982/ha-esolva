@@ -1,0 +1,42 @@
+"""Constants for the eSolva integration.
+
+Contains NO secrets and NO personal identifiers — every account-specific value
+(host, issuer, metering point, subject id, credentials) is supplied by the user
+via the config flow.
+"""
+from __future__ import annotations
+
+from datetime import timedelta
+
+DOMAIN = "esolva"
+
+# --- Config keys -------------------------------------------------------------
+CONF_HOST = "host"                 # e.g. "kundenportal.ewlindau.ch"
+CONF_ISSUER = "issuer"             # e.g. "https://portalauth.esolva.ch/auth/realms/EWLPortal"
+CONF_CLIENT_ID = "client_id"       # usually "ebp"
+CONF_METERING_POINT = "metering_point"  # "CH..."
+CONF_SUBJECT_ID = "subject_id"     # numeric account id
+CONF_AUTH_METHOD = "auth_method"   # "password" | "refresh_token"
+CONF_USERNAME = "username"
+CONF_PASSWORD = "password"         # noqa: S105 - config key name, not a secret value
+CONF_REFRESH_TOKEN = "refresh_token"
+
+AUTH_PASSWORD = "password"
+AUTH_REFRESH_TOKEN = "refresh_token"
+
+# --- Defaults ----------------------------------------------------------------
+DEFAULT_CLIENT_ID = "ebp"
+DEFAULT_AGGREGATION = 1            # 1 = 15-minute resolution
+OIDC_SCOPE = "openid offline_access"
+
+# The load curve updates ~once per day (T+1) -> polling more often is pointless.
+UPDATE_INTERVAL = timedelta(hours=6)
+HISTORY_DAYS = 7                   # rolling window fetched each poll
+
+# --- Meter data ---------------------------------------------------------------
+INTERVAL_HOURS = 0.25             # 15-minute intervals
+DIRECTION_IMPORT = "in"           # Bezug
+DIRECTION_EXPORT = "out"          # Abgabe (PV feed-in)
+
+# API path template (relative to https://<host>/ebpapi/ebp)
+API_PATH = "ebpapi/ebp"

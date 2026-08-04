@@ -1,0 +1,37 @@
+# --- Secrets / personal data: NEVER commit --------------------------------
+*.token
+*.jwt
+*.secret
+.env
+.env.*
+secrets.yaml
+config.local.*
+*credentials*
+*.pem
+*.key
+
+# One-off captures / vendor material must never land in the repo
+# (portal JavaScript bundles, HAR dumps, screenshots with account data)
+*.har
+vendor_bundle/
+bundle/
+main.js
+chunk-*.js
+aliases.json
+*.portal.html
+
+# --- Python ----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- OS / editor -----------------------------------------------------------
+.DS_Store
+.idea/
+.vscode/
+*.swp
