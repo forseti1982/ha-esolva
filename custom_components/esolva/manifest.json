@@ -1,12 +1,14 @@
 {
   "domain": "esolva",
   "name": "eSolva",
-  "codeowners": ["@forseti1982"],
+  "codeowners": [
+    "@forseti1982"
+  ],
   "config_flow": true,
   "documentation": "https://github.com/forseti1982/ha-esolva",
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/forseti1982/ha-esolva/issues",
   "requirements": [],
-  "version": "0.2.2"
+  "version": "0.3.0"
 }

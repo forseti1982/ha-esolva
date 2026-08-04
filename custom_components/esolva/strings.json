@@ -28,8 +28,15 @@
   "entity": {
     "sensor": {
       "latest_power": { "name": "Latest power" },
+      "peak_power": { "name": "Peak power (last day)" },
+      "base_load": { "name": "Base load (last day)" },
+      "avg_power": { "name": "Average power (last day)" },
       "last_day_energy": { "name": "Last day energy" },
-      "window_energy": { "name": "Fetched window energy" }
+      "avg_daily_energy": { "name": "Average daily energy (window)" },
+      "day_over_day": { "name": "Trend vs. previous day" },
+      "export_last_day": { "name": "Feed-in (last day)" },
+      "window_energy": { "name": "Fetched window energy" },
+      "data_age": { "name": "Data age" }
     }
   }
 }
