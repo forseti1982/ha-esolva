@@ -12,7 +12,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import ApiError, AuthError, CHLastgangApi, Point, daily_kwh, parse_series
+from .api import ApiError, AuthError, CHLastgangApi
+from .parse import Point, daily_kwh, parse_series
 from .const import (
     CONF_REFRESH_TOKEN,
     DIRECTION_IMPORT,
