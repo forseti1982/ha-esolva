@@ -1,20 +1,36 @@
 """API client for eSolva / Optimatik 'ebp' customer portals.
 
-Keycloak (OIDC) auth + REST meter-data fetch. No secrets or personal
-identifiers are hard-coded here. Pure parsing lives in parse.py.
+The portal SPA uses the OAuth2 *implicit* flow (response_type="id_token token")
+behind Keycloak — there is no refresh token, and the direct password grant is
+disabled. So we authenticate the way the browser does: fetch the Keycloak login
+page, POST username+password to its form action, and read the access token from
+the redirect fragment. Tokens are short-lived; we simply re-login per poll
+(the data is only T+1 anyway).
+
+No secrets or personal identifiers are hard-coded here.
 """
 from __future__ import annotations
 
 import datetime as dt
 import logging
+import re
+import secrets
 import time
+import urllib.parse
 from typing import Any
 
 import aiohttp
 
-from .const import API_PATH, DEFAULT_AGGREGATION, OIDC_SCOPE
+from .const import API_PATH, DEFAULT_AGGREGATION
 
 _LOGGER = logging.getLogger(__name__)
+
+_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+)
+_FORM_ACTION_RE = re.compile(r'<form[^>]*id="kc-form-login"[^>]*action="([^"]+)"', re.I)
+_FORM_ACTION_FALLBACK_RE = re.compile(r'<form[^>]*action="([^"]+)"[^>]*method="post"', re.I)
 
 
 class AuthError(Exception):
@@ -23,6 +39,10 @@ class AuthError(Exception):
 
 class ApiError(Exception):
     """Raised when a data request fails."""
+
+
+class _Unauthorized(Exception):
+    """Internal: 401 -> retry once after re-login."""
 
 
 class CHLastgangApi:
@@ -39,7 +59,7 @@ class CHLastgangApi:
         subject_id: str,
         username: str | None = None,
         password: str | None = None,
-        refresh_token: str | None = None,
+        refresh_token: str | None = None,  # unused (implicit flow) — kept for config compat
     ) -> None:
         self._session = session
         self._host = host.strip().rstrip("/").replace("https://", "").replace("http://", "")
@@ -49,67 +69,81 @@ class CHLastgangApi:
         self._subject_id = str(subject_id)
         self._username = username
         self._password = password
-        self._refresh_token = refresh_token
         self._access_token: str | None = None
         self._access_expiry: float = 0.0
 
     @property
     def refresh_token(self) -> str | None:
-        """Current refresh token (may rotate) — persist it in the config entry."""
-        return self._refresh_token
-
-    @property
-    def _token_url(self) -> str:
-        return f"{self._issuer}/protocol/openid-connect/token"
+        """Implicit flow has no refresh token."""
+        return None
 
     @property
     def _api_base(self) -> str:
         return f"https://{self._host}/{API_PATH}"
 
-    # -- auth ----------------------------------------------------------------
-    async def _request_token(self, data: dict[str, str]) -> dict[str, Any]:
-        data = {"client_id": self._client_id, **data}
-        try:
-            async with self._session.post(
-                self._token_url,
-                data=data,
-                headers={"Content-Type": "application/x-www-form-urlencoded"},
-            ) as resp:
-                payload = await resp.json(content_type=None)
-                if resp.status != 200:
-                    raise AuthError(
-                        f"token endpoint {resp.status}: "
-                        f"{payload.get('error_description', payload.get('error', ''))}"
-                    )
-                return payload
-        except aiohttp.ClientError as err:
-            raise AuthError(f"token request failed: {err}") from err
+    @property
+    def _redirect_uri(self) -> str:
+        return f"https://{self._host}/silent-refresh.html"
 
+    # -- auth (login-form / implicit flow) -----------------------------------
     async def async_login(self) -> None:
-        """Obtain an access token; prefer refresh_token, fall back to password grant.
+        """Replicate the browser login: GET the Keycloak login page, POST the
+        credentials to its form action, read the access token from the redirect
+        fragment. Uses an isolated cookie jar."""
+        if not (self._username and self._password):
+            raise AuthError("username and password required")
 
-        Stores the (possibly rotated) refresh token so the caller can persist it.
-        """
-        if self._refresh_token:
-            payload = await self._request_token(
-                {"grant_type": "refresh_token", "refresh_token": self._refresh_token}
-            )
-        elif self._username and self._password:
-            payload = await self._request_token(
-                {
-                    "grant_type": "password",
-                    "scope": OIDC_SCOPE,
-                    "username": self._username,
-                    "password": self._password,
-                }
-            )
-        else:
-            raise AuthError("no credentials configured (need refresh_token or username/password)")
+        state = secrets.token_urlsafe(24)
+        nonce = secrets.token_urlsafe(24)
+        auth_url = f"{self._issuer}/protocol/openid-connect/auth?" + urllib.parse.urlencode(
+            {
+                "response_type": "id_token token",
+                "client_id": self._client_id,
+                "state": state,
+                "redirect_uri": self._redirect_uri,
+                "scope": "openid profile email",
+                "nonce": nonce,
+            }
+        )
 
-        self._access_token = payload["access_token"]
-        self._access_expiry = time.monotonic() + int(payload.get("expires_in", 300)) - 30
-        if payload.get("refresh_token"):
-            self._refresh_token = payload["refresh_token"]
+        jar = aiohttp.CookieJar(unsafe=True)
+        try:
+            async with aiohttp.ClientSession(
+                cookie_jar=jar, headers={"User-Agent": _UA}
+            ) as s:
+                async with s.get(auth_url, headers={"Accept": "text/html"}) as r:
+                    if r.status != 200:
+                        raise AuthError(f"login page HTTP {r.status}")
+                    html = await r.text()
+                m = _FORM_ACTION_RE.search(html) or _FORM_ACTION_FALLBACK_RE.search(html)
+                if not m:
+                    raise AuthError("login form not found (portal changed or blocked)")
+                action = m.group(1).replace("&amp;", "&")
+
+                async with s.post(
+                    action,
+                    data={
+                        "username": self._username,
+                        "password": self._password,
+                        "credentialId": "",
+                    },
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    allow_redirects=False,
+                ) as r2:
+                    if r2.status not in (302, 303):
+                        raise AuthError("login rejected (wrong credentials or extra login step)")
+                    location = r2.headers.get("Location", "")
+        except aiohttp.ClientError as err:
+            raise AuthError(f"login request failed: {err}") from err
+
+        parsed = urllib.parse.urlparse(location)
+        params = urllib.parse.parse_qs(parsed.fragment or parsed.query)
+        token = params.get("access_token", [None])[0]
+        if not token:
+            err = params.get("error", ["no access_token in redirect"])[0]
+            raise AuthError(str(err))
+        self._access_token = token
+        self._access_expiry = time.monotonic() + int(params.get("expires_in", ["300"])[0]) - 30
 
     async def _ensure_token(self) -> str:
         if not self._access_token or time.monotonic() >= self._access_expiry:
@@ -141,7 +175,7 @@ class CHLastgangApi:
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
             ) as resp:
                 if resp.status == 401:
-                    self._access_token = None  # force re-login on retry
+                    self._access_token = None
                     raise _Unauthorized
                 resp.raise_for_status()
                 return await resp.json(content_type=None)
@@ -153,7 +187,3 @@ class CHLastgangApi:
                 return await _do()
         except aiohttp.ClientError as err:
             raise ApiError(f"meterdata request failed: {err}") from err
-
-
-class _Unauthorized(Exception):
-    """Internal: 401 -> retry once after re-login."""
