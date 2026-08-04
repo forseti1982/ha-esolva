@@ -100,7 +100,7 @@ class CHLastgangCoordinator(DataUpdateCoordinator[CHLastgangData]):
             has_sum=True,
             name="eSolva — Netzbezug",
             source=DOMAIN,
-            statistic_id=f"{DOMAIN}:{self.entry.entry_id}_import",
+            statistic_id=f"{DOMAIN}:{self.entry.entry_id.lower()}_import",
             unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         )
         async_add_external_statistics(self.hass, metadata, stats)
