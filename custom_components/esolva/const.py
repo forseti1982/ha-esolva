@@ -29,9 +29,11 @@ DEFAULT_CLIENT_ID = "ebp"
 DEFAULT_AGGREGATION = 1            # 1 = 15-minute resolution
 OIDC_SCOPE = "openid offline_access"
 
-# The load curve updates ~once per day (T+1) -> polling more often is pointless.
-UPDATE_INTERVAL = timedelta(hours=6)
-HISTORY_DAYS = 7                   # rolling window fetched each poll
+# GUARDRAIL: the load curve only updates ~once per day (T+1), so poll rarely
+# (twice a day) — good-citizen behaviour, no rate-limit / lockout risk.
+# = 2 logins + 2 data requests per day, nothing more.
+UPDATE_INTERVAL = timedelta(hours=12)
+HISTORY_DAYS = 7                   # rolling window fetched each poll (one request regardless of size)
 
 # --- Meter data ---------------------------------------------------------------
 INTERVAL_HOURS = 0.25             # 15-minute intervals

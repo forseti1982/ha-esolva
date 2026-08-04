@@ -9,6 +9,7 @@ from homeassistant.components.recorder.statistics import async_add_external_stat
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -52,8 +53,12 @@ class CHLastgangCoordinator(DataUpdateCoordinator[CHLastgangData]):
         try:
             raw = await self.api.async_get_meterdata(date_from, date_to)
         except AuthError as err:
-            raise UpdateFailed(f"auth: {err}") from err
+            # GUARDRAIL: credentials were rejected -> STOP polling and ask the
+            # user to re-authenticate. Never re-try bad credentials on a schedule
+            # (that is what trips Keycloak's brute-force account lockout).
+            raise ConfigEntryAuthFailed(str(err)) from err
         except ApiError as err:
+            # transient (network / 5xx) -> HA retries at the next interval only
             raise UpdateFailed(f"api: {err}") from err
 
         # persist a rotated refresh token, if any

@@ -29,6 +29,8 @@ _UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
 )
+# GUARDRAIL: hard timeout so a stuck request can never hang HA or pile up.
+_TIMEOUT = aiohttp.ClientTimeout(total=45)
 _FORM_ACTION_RE = re.compile(r'<form[^>]*id="kc-form-login"[^>]*action="([^"]+)"', re.I)
 _FORM_ACTION_FALLBACK_RE = re.compile(r'<form[^>]*action="([^"]+)"[^>]*method="post"', re.I)
 
@@ -109,7 +111,7 @@ class CHLastgangApi:
         jar = aiohttp.CookieJar(unsafe=True)
         try:
             async with aiohttp.ClientSession(
-                cookie_jar=jar, headers={"User-Agent": _UA}
+                cookie_jar=jar, headers={"User-Agent": _UA}, timeout=_TIMEOUT
             ) as s:
                 async with s.get(auth_url, headers={"Accept": "text/html"}) as r:
                     if r.status != 200:
@@ -133,8 +135,10 @@ class CHLastgangApi:
                     if r2.status not in (302, 303):
                         raise AuthError("login rejected (wrong credentials or extra login step)")
                     location = r2.headers.get("Location", "")
-        except aiohttp.ClientError as err:
-            raise AuthError(f"login request failed: {err}") from err
+        except (aiohttp.ClientError, TimeoutError) as err:
+            # network/timeout during login is TRANSIENT -> retry later, NOT a
+            # credential failure (never trip reauth / brute-force lockout on a blip)
+            raise ApiError(f"login request failed (transient): {err}") from err
 
         parsed = urllib.parse.urlparse(location)
         params = urllib.parse.parse_qs(parsed.fragment or parsed.query)
@@ -173,6 +177,7 @@ class CHLastgangApi:
                 url,
                 params=params,
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                timeout=_TIMEOUT,
             ) as resp:
                 if resp.status == 401:
                     self._access_token = None
