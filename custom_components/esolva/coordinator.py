@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import re
 
 from homeassistant.components.recorder.models import StatisticData, StatisticMetaData
 from homeassistant.components.recorder.statistics import async_add_external_statistics
@@ -24,6 +25,18 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# HA requires an external statistic_id of the form "<domain>:<object_id>", where
+# object_id is a slug: only [a-z0-9_], no leading/trailing "_", no "__". A config
+# entry_id is an UPPERCASE ULID, which HA rejects verbatim ("Invalid statistic_id").
+# This builds a guaranteed-valid, per-entry unique id from any entry_id.
+_NON_SLUG_RE = re.compile(r"[^a-z0-9]+")
+
+
+def _statistic_id(domain: str, entry_id: str) -> str:
+    """Return a valid, unique external statistic_id for this config entry."""
+    slug = _NON_SLUG_RE.sub("_", entry_id.lower()).strip("_") or "entry"
+    return f"{domain}:{slug}_import"
 
 
 class CHLastgangData:
@@ -100,7 +113,7 @@ class CHLastgangCoordinator(DataUpdateCoordinator[CHLastgangData]):
             has_sum=True,
             name="eSolva — Netzbezug",
             source=DOMAIN,
-            statistic_id=f"{DOMAIN}:{self.entry.entry_id.lower()}_import",
+            statistic_id=_statistic_id(DOMAIN, self.entry.entry_id),
             unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         )
         async_add_external_statistics(self.hass, metadata, stats)
