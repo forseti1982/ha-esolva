@@ -1,4 +1,8 @@
-# eSolva — Swiss smart‑meter load curve for Home Assistant
+<p align="center">
+  <img src="brands/logo.png" alt="eSolva for Home Assistant" width="360">
+</p>
+
+<h1 align="center">eSolva — Swiss smart‑meter load curve for Home Assistant</h1>
 
 Bring **your own** Swiss smart‑meter data (15‑minute load curve / *Lastgang*, in kW, and
 daily kWh) from your electricity utility's **web customer portal** into Home Assistant —
