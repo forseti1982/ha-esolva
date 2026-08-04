@@ -226,25 +226,57 @@ class CHLastgangCoordinator(DataUpdateCoordinator[CHLastgangData]):
         async_add_external_statistics(self.hass, metadata, stats)
         return len(stats)
 
+    @staticmethod
+    def _accumulate(hourly: dict[dt.datetime, float], points: list[Point]) -> None:
+        """Add 15-min points into an hourly-bucket dict (UTC hour keys)."""
+        for p in points:
+            bucket = dt_util.as_utc(p.ts.replace(minute=0, second=0, microsecond=0))
+            hourly[bucket] = round(hourly.get(bucket, 0.0) + p.kwh, 4)
+
+    def _write_full_series(
+        self, suffix: str, name: str, hourly: dict[dt.datetime, float]
+    ) -> int:
+        """Write a COMPLETE statistic in one shot with a single monotonic
+        cumulative sum built from 0. Race-free (no mid-flight reads)."""
+        if not hourly:
+            return 0
+        running = 0.0
+        stats: list[StatisticData] = []
+        for start in sorted(hourly):
+            running = round(running + hourly[start], 4)
+            stats.append(StatisticData(start=start, state=hourly[start], sum=running))
+        metadata = StatisticMetaData(
+            has_mean=False,
+            has_sum=True,
+            name=name,
+            source=DOMAIN,
+            statistic_id=_statistic_id(DOMAIN, self.entry.entry_id, suffix),
+            unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        )
+        async_add_external_statistics(self.hass, metadata, stats)
+        return len(stats)
+
     async def async_import_history(self, days_back: int = 730) -> dict:
-        """One-time backfill: pull the archive in chunks and (re)build the
-        statistic as a clean, monotonic series. Clears the existing statistic
-        first so the cumulative sum starts fresh from the oldest point."""
+        """One-time backfill: pull the archive in chunks, collect ALL hours
+        first, then rebuild each statistic in a SINGLE monotonic write. Reading
+        get_last_statistics between chunks races with the recorder's async
+        write queue and produces a non-monotonic sum, so we never do that here."""
         now = dt_util.now()
         oldest = (now - dt.timedelta(days=days_back)).replace(
             hour=0, minute=0, second=0, microsecond=0
         )
         # wipe both statistics for a clean rebuild
-        stat_ids = [
-            _statistic_id(DOMAIN, self.entry.entry_id, "import"),
-            _statistic_id(DOMAIN, self.entry.entry_id, "export"),
-        ]
-        get_instance(self.hass).async_clear_statistics(stat_ids)
+        get_instance(self.hass).async_clear_statistics(
+            [
+                _statistic_id(DOMAIN, self.entry.entry_id, "import"),
+                _statistic_id(DOMAIN, self.entry.entry_id, "export"),
+            ]
+        )
 
+        imp_hourly: dict[dt.datetime, float] = {}
+        exp_hourly: dict[dt.datetime, float] = {}
         chunk = dt.timedelta(days=60)
         cursor = oldest
-        written_import = 0
-        written_export = 0
         while cursor < now:
             chunk_to = min(cursor + chunk, now)
             try:
@@ -253,13 +285,12 @@ class CHLastgangCoordinator(DataUpdateCoordinator[CHLastgangData]):
                 _LOGGER.warning("import_history: chunk %s..%s failed: %s", cursor, chunk_to, err)
                 cursor = chunk_to
                 continue
-            written_import += await self._import_range(
-                parse_series(raw, DIRECTION_IMPORT), "import", "eSolva — Netzbezug"
-            )
-            export = parse_series(raw, DIRECTION_EXPORT)
-            if export:
-                written_export += await self._import_range(export, "export", "eSolva — Einspeisung")
+            self._accumulate(imp_hourly, parse_series(raw, DIRECTION_IMPORT))
+            self._accumulate(exp_hourly, parse_series(raw, DIRECTION_EXPORT))
             cursor = chunk_to
+
+        written_import = self._write_full_series("import", "eSolva — Netzbezug", imp_hourly)
+        written_export = self._write_full_series("export", "eSolva — Einspeisung", exp_hourly)
 
         _LOGGER.info(
             "import_history: wrote %s import + %s export hours back to %s",
