@@ -44,7 +44,24 @@ class ApiError(Exception):
 
 
 class _Unauthorized(Exception):
-    """Internal: 401 -> retry once after re-login."""
+    """Internal: 401 -> retry once after re-login. Carries a short diagnosis."""
+
+
+_SECRET_RE = re.compile(r"(?i)(bearer\s+|access_token=|id_token=)[A-Za-z0-9._~+/=-]+")
+
+
+async def _diagnose(resp: aiohttp.ClientResponse) -> str:
+    """Short, secret-free description of a rejected response (for the log)."""
+    try:
+        body = (await resp.text())[:200]
+    except Exception:  # noqa: BLE001 - diagnosis must never raise
+        body = ""
+    parts = [
+        f"www-authenticate={resp.headers.get('WWW-Authenticate', '-')!r}",
+        f"content-type={resp.headers.get('Content-Type', '-')!r}",
+        f"body={body!r}",
+    ]
+    return _SECRET_RE.sub(r"\1<redacted>", ", ".join(parts))
 
 
 class CHLastgangApi:
@@ -181,7 +198,7 @@ class CHLastgangApi:
             ) as resp:
                 if resp.status == 401:
                     self._access_token = None
-                    raise _Unauthorized
+                    raise _Unauthorized(await _diagnose(resp))
                 resp.raise_for_status()
                 return await resp.json(content_type=None)
 
@@ -190,5 +207,11 @@ class CHLastgangApi:
                 return await _do()
             except _Unauthorized:
                 return await _do()
+        except _Unauthorized as err:
+            # Login worked (else AuthError) but the data API rejects a FRESH token:
+            # a portal-side problem, not a credential problem. Report it as a
+            # normal transient API error with the portal's own answer, instead of
+            # an unhandled exception that spams "Unexpected error" in the log.
+            raise ApiError(f"data API rejected a fresh token (HTTP 401): {err}") from err
         except aiohttp.ClientError as err:
             raise ApiError(f"meterdata request failed: {err}") from err
