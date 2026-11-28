@@ -11,7 +11,9 @@ No secrets or personal identifiers are hard-coded here.
 """
 from __future__ import annotations
 
+import base64
 import datetime as dt
+import hashlib
 import logging
 import re
 import secrets
@@ -78,7 +80,8 @@ class CHLastgangApi:
         subject_id: str,
         username: str | None = None,
         password: str | None = None,
-        refresh_token: str | None = None,  # unused (implicit flow) — kept for config compat
+        refresh_token: str | None = None,  # unused (login-form flows) — kept for config compat
+        role: str | None = None,
     ) -> None:
         self._session = session
         self._host = host.strip().rstrip("/").replace("https://", "").replace("http://", "")
@@ -88,6 +91,7 @@ class CHLastgangApi:
         self._subject_id = str(subject_id)
         self._username = username
         self._password = password
+        self._role = (role or "").strip() or None
         self._access_token: str | None = None
         self._access_expiry: float = 0.0
 
@@ -104,27 +108,23 @@ class CHLastgangApi:
     def _redirect_uri(self) -> str:
         return f"https://{self._host}/silent-refresh.html"
 
-    # -- auth (login-form / implicit flow) -----------------------------------
-    async def async_login(self) -> None:
+    @property
+    def _code_redirect_uri(self) -> str:
+        # same redirect the portal SPA itself registers for the code flow
+        return f"https://{self._host}/?kcCallback=1"
+
+    @property
+    def _uses_code_flow(self) -> bool:
+        """Portals migrated to the new SPA use a PKCE client (e.g. 'ebp-pkce')
+        with the authorization-code flow; older ones use the implicit flow."""
+        return "pkce" in self._client_id.lower()
+
+    # -- auth (login-form: implicit OR code+PKCE) ----------------------------
+    async def _browser_login(self, auth_url: str) -> str:
         """Replicate the browser login: GET the Keycloak login page, POST the
-        credentials to its form action, read the access token from the redirect
-        fragment. Uses an isolated cookie jar."""
-        if not (self._username and self._password):
-            raise AuthError("username and password required")
-
-        state = secrets.token_urlsafe(24)
-        nonce = secrets.token_urlsafe(24)
-        auth_url = f"{self._issuer}/protocol/openid-connect/auth?" + urllib.parse.urlencode(
-            {
-                "response_type": "id_token token",
-                "client_id": self._client_id,
-                "state": state,
-                "redirect_uri": self._redirect_uri,
-                "scope": "openid profile email",
-                "nonce": nonce,
-            }
-        )
-
+        credentials to its form action, return the redirect ``Location``.
+        Uses an isolated cookie jar. Network errors are TRANSIENT (ApiError),
+        a rejected form is a credential problem (AuthError)."""
         jar = aiohttp.CookieJar(unsafe=True)
         try:
             async with aiohttp.ClientSession(
@@ -151,12 +151,36 @@ class CHLastgangApi:
                 ) as r2:
                     if r2.status not in (302, 303):
                         raise AuthError("login rejected (wrong credentials or extra login step)")
-                    location = r2.headers.get("Location", "")
+                    return r2.headers.get("Location", "")
         except (aiohttp.ClientError, TimeoutError) as err:
             # network/timeout during login is TRANSIENT -> retry later, NOT a
             # credential failure (never trip reauth / brute-force lockout on a blip)
             raise ApiError(f"login request failed (transient): {err}") from err
 
+    async def async_login(self) -> None:
+        """Log in the way the portal's own web app does (see class docstring)."""
+        if not (self._username and self._password):
+            raise AuthError("username and password required")
+        if self._uses_code_flow:
+            await self._login_code_pkce()
+        else:
+            await self._login_implicit()
+
+    async def _login_implicit(self) -> None:
+        """Legacy portals: response_type='id_token token', token in the fragment."""
+        state = secrets.token_urlsafe(24)
+        nonce = secrets.token_urlsafe(24)
+        auth_url = f"{self._issuer}/protocol/openid-connect/auth?" + urllib.parse.urlencode(
+            {
+                "response_type": "id_token token",
+                "client_id": self._client_id,
+                "state": state,
+                "redirect_uri": self._redirect_uri,
+                "scope": "openid profile email",
+                "nonce": nonce,
+            }
+        )
+        location = await self._browser_login(auth_url)
         parsed = urllib.parse.urlparse(location)
         params = urllib.parse.parse_qs(parsed.fragment or parsed.query)
         token = params.get("access_token", [None])[0]
@@ -165,6 +189,67 @@ class CHLastgangApi:
             raise AuthError(str(err))
         self._access_token = token
         self._access_expiry = time.monotonic() + int(params.get("expires_in", ["300"])[0]) - 30
+
+    async def _login_code_pkce(self) -> None:
+        """New portals: authorization-code flow with PKCE (S256) via the same
+        login form, then exchange the code at the token endpoint."""
+        verifier = secrets.token_urlsafe(64)
+        challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+            .rstrip(b"=")
+            .decode()
+        )
+        state = secrets.token_urlsafe(24)
+        auth_url = f"{self._issuer}/protocol/openid-connect/auth?" + urllib.parse.urlencode(
+            {
+                "response_type": "code",
+                "client_id": self._client_id,
+                "state": state,
+                "redirect_uri": self._code_redirect_uri,
+                "scope": "openid profile email",
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+                "nonce": secrets.token_urlsafe(24),
+            }
+        )
+        location = await self._browser_login(auth_url)
+        parsed = urllib.parse.urlparse(location)
+        params = urllib.parse.parse_qs(parsed.query or parsed.fragment)
+        if "error" in params:
+            raise AuthError(str(params["error"][0]))
+        code = params.get("code", [None])[0]
+        if not code:
+            raise AuthError("no authorization code in redirect")
+        if params.get("state", [state])[0] != state:
+            raise AuthError("state mismatch in login redirect")
+
+        try:
+            async with self._session.post(
+                f"{self._issuer}/protocol/openid-connect/token",
+                data={
+                    "grant_type": "authorization_code",
+                    "client_id": self._client_id,
+                    "code": code,
+                    "redirect_uri": self._code_redirect_uri,
+                    "code_verifier": verifier,
+                },
+                headers={"Accept": "application/json"},
+                timeout=_TIMEOUT,
+            ) as resp:
+                if resp.status >= 500:
+                    raise ApiError(f"token endpoint HTTP {resp.status}")
+                body = await resp.json(content_type=None)
+                if resp.status >= 400:
+                    raise AuthError(
+                        f"token endpoint HTTP {resp.status}: {body.get('error', 'error')}"
+                    )
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise ApiError(f"token request failed (transient): {err}") from err
+        token = body.get("access_token")
+        if not token:
+            raise AuthError("no access_token in token response")
+        self._access_token = token
+        self._access_expiry = time.monotonic() + int(body.get("expires_in", 300)) - 30
 
     async def _ensure_token(self) -> str:
         if not self._access_token or time.monotonic() >= self._access_expiry:
@@ -186,7 +271,10 @@ class CHLastgangApi:
             "date_from": date_from.strftime("%Y-%m-%dT%H:%M:%S"),
             "date_to": date_to.strftime("%Y-%m-%dT%H:%M:%S"),
             "aggregation": str(aggregation),
+            "compareActive": "false",
         }
+        if self._role:
+            params["role"] = self._role
 
         async def _do() -> list[dict[str, Any]]:
             token = await self._ensure_token()
@@ -199,7 +287,10 @@ class CHLastgangApi:
                 if resp.status == 401:
                     self._access_token = None
                     raise _Unauthorized(await _diagnose(resp))
-                resp.raise_for_status()
+                if resp.status >= 400:
+                    raise ApiError(
+                        f"meterdata HTTP {resp.status}: {await _diagnose(resp)}"
+                    )
                 return await resp.json(content_type=None)
 
         try:
