@@ -12,31 +12,65 @@
           "subject_id": "Subject ID",
           "username": "Username (if local password)",
           "password": "Password (if local password)",
-          "refresh_token": "Refresh token (if Google/2FA login)"
+          "refresh_token": "Refresh token (if Google/2FA login)",
+          "role": "Role (optional, new portals: value of the 'role' request parameter)"
+        }
+      },
+      "reconfigure": {
+        "title": "eSolva — new portal login",
+        "description": "The utility moved to a new portal? Enter the new login server (issuer), client ID (new portals: 'ebp-pkce'), your new password and, if the portal's meter data request has one, the 'role' value. Host and metering point stay. Nothing leaves your Home Assistant.",
+        "data": {
+          "issuer": "Keycloak issuer",
+          "client_id": "Client ID",
+          "subject_id": "Subject ID",
+          "role": "Role (optional)",
+          "username": "Username (e-mail)",
+          "password": "New password"
         }
       }
     },
     "error": {
       "need_credentials": "Provide username + password, or a refresh token.",
       "auth": "Login failed — check credentials, issuer and client ID.",
-      "cannot_connect": "Could not fetch meter data — check host, metering point and subject ID."
+      "cannot_connect": "Could not fetch meter data: {detail}"
     },
     "abort": {
-      "already_configured": "This metering point is already configured."
+      "already_configured": "This metering point is already configured.",
+      "reconfigure_successful": "Settings updated."
     }
   },
   "entity": {
     "sensor": {
-      "latest_power": { "name": "Latest power" },
-      "peak_power": { "name": "Peak power (last day)" },
-      "base_load": { "name": "Base load (last day)" },
-      "avg_power": { "name": "Average power (last day)" },
-      "last_day_energy": { "name": "Last day energy" },
-      "avg_daily_energy": { "name": "Average daily energy (window)" },
-      "day_over_day": { "name": "Trend vs. previous day" },
-      "export_last_day": { "name": "Feed-in (last day)" },
-      "window_energy": { "name": "Fetched window energy" },
-      "data_age": { "name": "Data age" }
+      "latest_power": {
+        "name": "Latest power"
+      },
+      "peak_power": {
+        "name": "Peak power (last day)"
+      },
+      "base_load": {
+        "name": "Base load (last day)"
+      },
+      "avg_power": {
+        "name": "Average power (last day)"
+      },
+      "last_day_energy": {
+        "name": "Last day energy"
+      },
+      "avg_daily_energy": {
+        "name": "Average daily energy (window)"
+      },
+      "day_over_day": {
+        "name": "Trend vs. previous day"
+      },
+      "export_last_day": {
+        "name": "Feed-in (last day)"
+      },
+      "window_energy": {
+        "name": "Fetched window energy"
+      },
+      "data_age": {
+        "name": "Data age"
+      }
     }
   }
 }

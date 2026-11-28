@@ -13,9 +13,10 @@ DOMAIN = "esolva"
 # --- Config keys -------------------------------------------------------------
 CONF_HOST = "host"                 # e.g. "kundenportal.ewlindau.ch"
 CONF_ISSUER = "issuer"             # e.g. "https://portalauth.esolva.ch/auth/realms/EWLPortal"
-CONF_CLIENT_ID = "client_id"       # usually "ebp"
+CONF_CLIENT_ID = "client_id"       # "ebp" (legacy, implicit flow) or "ebp-pkce" (new portal, code+PKCE)
 CONF_METERING_POINT = "metering_point"  # "CH..."
 CONF_SUBJECT_ID = "subject_id"     # numeric account id
+CONF_ROLE = "role"                 # optional 'role' query value the new portal sends (the object's "Rolle")
 CONF_AUTH_METHOD = "auth_method"   # "password" | "refresh_token"
 CONF_USERNAME = "username"
 CONF_PASSWORD = "password"         # noqa: S105 - config key name, not a secret value

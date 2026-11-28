@@ -17,6 +17,7 @@ from .const import (
     CONF_METERING_POINT,
     CONF_PASSWORD,
     CONF_REFRESH_TOKEN,
+    CONF_ROLE,
     CONF_SUBJECT_ID,
     CONF_USERNAME,
     DOMAIN,
@@ -66,6 +67,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         username=d.get(CONF_USERNAME),
         password=d.get(CONF_PASSWORD),
         refresh_token=d.get(CONF_REFRESH_TOKEN),
+        role=d.get(CONF_ROLE),
     )
 
     coordinator = CHLastgangCoordinator(hass, entry, api)

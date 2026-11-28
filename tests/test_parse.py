@@ -70,3 +70,15 @@ if __name__ == "__main__":
     test_daily_totals()
     test_missing_direction_returns_empty()
     print("all parse tests passed")
+
+
+def test_kwh_unit_series_is_converted_to_power():
+    s = [{"direction": "in", "unit": "kWh", "data": [{"x": "2026-11-26T00:15:00+01:00", "y": 0.1}]}]
+    p = API.parse_series(s, "in")[0]
+    assert p.kwh == 0.1 and p.kw == 0.4
+
+
+def test_naive_timestamp_gets_local_zone():
+    s = [{"direction": "in", "unit": "kW", "data": [{"x": "2026-11-26T00:15:00", "y": 0.4}]}]
+    p = API.parse_series(s, "in")[0]
+    assert p.ts.tzinfo is not None and p.ts.utcoffset() == dt.timedelta(hours=1)

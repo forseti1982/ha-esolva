@@ -7,8 +7,12 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from .const import DIRECTION_IMPORT, INTERVAL_HOURS
+
+
+_LOCAL = ZoneInfo("Europe/Zurich")
 
 
 @dataclasses.dataclass
@@ -36,12 +40,15 @@ def parse_series(raw: list[dict[str, Any]], direction: str = DIRECTION_IMPORT) -
     series = next((s for s in raw if s.get("direction") == direction), None)
     if not series:
         return []
+    energy = str(series.get("unit") or "").lower() == "kwh"  # per-interval energy, not power
     points: list[Point] = []
     for p in _trim_trailing_zeros(series.get("data", [])):
-        kw = float(p["y"])
-        points.append(
-            Point(ts=dt.datetime.fromisoformat(p["x"]), kw=kw, kwh=round(kw * INTERVAL_HOURS, 4))
-        )
+        y = float(p["y"])
+        kw = y / INTERVAL_HOURS if energy else y
+        ts = dt.datetime.fromisoformat(p["x"])
+        if ts.tzinfo is None:  # request times carry no zone -> portal local time
+            ts = ts.replace(tzinfo=_LOCAL)
+        points.append(Point(ts=ts, kw=round(kw, 4), kwh=round(kw * INTERVAL_HOURS, 4)))
     return points
 
 
