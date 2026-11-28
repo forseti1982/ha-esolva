@@ -291,7 +291,11 @@ class CHLastgangApi:
                     raise ApiError(
                         f"meterdata HTTP {resp.status}: {await _diagnose(resp)}"
                     )
-                return await resp.json(content_type=None)
+                data = await resp.json(content_type=None)
+                # New portals wrap the series: {"timeseries": [...], ...}
+                if isinstance(data, dict):
+                    data = data.get("timeseries") or []
+                return data
 
         try:
             try:

@@ -36,7 +36,8 @@ REDIRECT = "https://portal.example/?kcCallback=1"
 class FakePortal:
     """Keycloak-like login form + token endpoint + data endpoint."""
 
-    def __init__(self, *, good_password="pw", data_status=200):
+    def __init__(self, *, good_password="pw", data_status=200, wrapped=False):
+        self.wrapped = wrapped
         self.good_password = good_password
         self.data_status = data_status
         self.challenge = None
@@ -77,6 +78,8 @@ class FakePortal:
             return web.json_response({"code": "token_not_valid"}, status=401)
         if self.data_status != 200:
             return web.json_response({"detail": "role missing"}, status=self.data_status)
+        if self.wrapped:
+            return web.json_response({"timeseries": [{"direction": "in", "data": []}], "hasComparisonDataPreviousYear": False})
         return web.json_response([])
 
 
@@ -130,3 +133,7 @@ def test_data_400_is_api_error_with_portal_answer():
     with pytest.raises(api.ApiError) as exc:
         _run(FakePortal(data_status=400))
     assert "400" in str(exc.value) and "role missing" in str(exc.value)
+
+
+def test_wrapped_timeseries_object_is_unwrapped():
+    assert _run(FakePortal(wrapped=True)) == [{"direction": "in", "data": []}]
