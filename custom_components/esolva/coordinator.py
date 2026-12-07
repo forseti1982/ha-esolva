@@ -8,6 +8,11 @@ import statistics as _stats
 
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.models import StatisticData, StatisticMetaData
+
+try:  # HA >= 2025.4: mean_type replaces has_mean (has_mean is rejected since 2026.x)
+    from homeassistant.components.recorder.models import StatisticMeanType
+except ImportError:  # pragma: no cover - older HA
+    StatisticMeanType = None
 from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,
     get_last_statistics,
@@ -44,6 +49,28 @@ def _statistic_id(domain: str, entry_id: str, suffix: str) -> str:
     slug = _NON_SLUG_RE.sub("_", entry_id.lower()).strip("_") or "entry"
     return f"{domain}:{slug}_{suffix}"
 
+
+
+def _stat_metadata(name: str, statistic_id: str) -> StatisticMetaData:
+    """Metadata for an external kWh sum statistic, valid on old and new HA.
+
+    New HA versions refuse metadata without ``mean_type`` ("Statistics metadata
+    must specify mean_type") and require ``unit_class`` for unit-bearing
+    statistics, so both are set; ``has_mean`` is only used on HA without
+    StatisticMeanType."""
+    meta: dict = {
+        "has_sum": True,
+        "name": name,
+        "source": DOMAIN,
+        "statistic_id": statistic_id,
+        "unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
+        "unit_class": "energy",
+    }
+    if StatisticMeanType is not None:
+        meta["mean_type"] = StatisticMeanType.NONE
+    else:  # pragma: no cover - older HA
+        meta["has_mean"] = False
+    return StatisticMetaData(**meta)
 
 class CHLastgangData:
     """Parsed result of one poll, with derived metrics.
@@ -215,14 +242,7 @@ class CHLastgangCoordinator(DataUpdateCoordinator[CHLastgangData]):
             running = round(running + hourly[start], 4)
             stats.append(StatisticData(start=start, state=hourly[start], sum=running))
 
-        metadata = StatisticMetaData(
-            has_mean=False,
-            has_sum=True,
-            name=name,
-            source=DOMAIN,
-            statistic_id=stat_id,
-            unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        )
+        metadata = _stat_metadata(name, stat_id)
         async_add_external_statistics(self.hass, metadata, stats)
         return len(stats)
 
@@ -245,13 +265,8 @@ class CHLastgangCoordinator(DataUpdateCoordinator[CHLastgangData]):
         for start in sorted(hourly):
             running = round(running + hourly[start], 4)
             stats.append(StatisticData(start=start, state=hourly[start], sum=running))
-        metadata = StatisticMetaData(
-            has_mean=False,
-            has_sum=True,
-            name=name,
-            source=DOMAIN,
-            statistic_id=_statistic_id(DOMAIN, self.entry.entry_id, suffix),
-            unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        metadata = _stat_metadata(
+            name, _statistic_id(DOMAIN, self.entry.entry_id, suffix)
         )
         async_add_external_statistics(self.hass, metadata, stats)
         return len(stats)
