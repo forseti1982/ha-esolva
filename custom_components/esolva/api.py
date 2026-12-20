@@ -295,6 +295,14 @@ class CHLastgangApi:
                 # New portals wrap the series: {"timeseries": [...], ...}
                 if isinstance(data, dict):
                     data = data.get("timeseries") or []
+                # GUARDRAIL: a 200 OK with a null/empty/non-list body (seen on
+                # some date ranges, e.g. large backfill chunks) must never
+                # reach parse_series() as anything but a list - otherwise
+                # "for s in raw" crashes with an uncaught TypeError that takes
+                # down the whole async_import_history() backfill, including
+                # chunks that already succeeded.
+                if not isinstance(data, list):
+                    data = []
                 return data
 
         try:
